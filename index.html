@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Chess Clock</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      height: 100%;
+      width: 100%;
+      background: #000;
+      overflow: hidden;
+    }
+
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: radial-gradient(circle at top, #222 0, #050608 50%, #000 100%);
+      color: #fff;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .boards {
+      position: fixed;
+      inset: 0;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0;
+    }
+
+    .clock {
+      width: 100%;
+      height: 100%;
+      border: 0;
+      border-radius: 0;
+      cursor: pointer;
+      user-select: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at top, #1b1e26 0, #101217 60%);
+    }
+
+    .clock.active {
+      background: radial-gradient(circle at top, #2a3b63 0, #121623 62%);
+      box-shadow: inset 0 0 0 4px rgba(59,130,246,0.95);
+    }
+
+    .clock.finished {
+      animation: flashRed 0.7s infinite;
+      box-shadow: inset 0 0 0 4px rgba(239,68,68,1);
+    }
+
+    @keyframes flashRed {
+      0%   { background: radial-gradient(circle at top, #2a0e0e 0, #120607 62%); }
+      50%  { background: radial-gradient(circle at top, #5a1212 0, #190708 62%); }
+      100% { background: radial-gradient(circle at top, #2a0e0e 0, #120607 62%); }
+    }
+
+    .time {
+      font-weight: 900;
+      letter-spacing: 0.06em;
+      font-size: clamp(3rem, 10vw, 8rem);
+      color: #fff;
+      text-align: center;
+      padding: 12px;
+    }
+
+    /* Small overlay controls (minimal, no “white parts”) */
+    .overlay {
+      position: fixed;
+      left: 12px;
+      bottom: 12px;
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      z-index: 10;
+    }
+
+    .btn {
+      border: 1px solid rgba(255,255,255,0.12);
+      background: rgba(0,0,0,0.35);
+      backdrop-filter: blur(8px);
+      color: #fff;
+      border-radius: 999px;
+      padding: 10px 14px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .menu {
+      position: fixed;
+      left: 12px;
+      bottom: 64px;
+      width: min(360px, calc(100vw - 24px));
+      background: rgba(0,0,0,0.55);
+      border: 1px solid rgba(255,255,255,0.12);
+      backdrop-filter: blur(10px);
+      border-radius: 16px;
+      padding: 12px;
+      display: none;
+      z-index: 10;
+    }
+
+    .menu.open { display: block; }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+    }
+
+    .preset {
+      border: 1px solid rgba(255,255,255,0.14);
+      background: rgba(255,255,255,0.06);
+      color: #fff;
+      border-radius: 14px;
+      padding: 12px 10px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    .hint {
+      position: fixed;
+      right: 12px;
+      bottom: 14px;
+      color: rgba(255,255,255,0.65);
+      font-size: 0.85rem;
+      z-index: 10;
+      text-align: right;
+      line-height: 1.25;
+      user-select: none;
+    }
+
+    @media (max-width: 700px) {
+      .boards { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+      .time { font-size: clamp(3rem, 14vw, 7rem); }
+      .grid { grid-template-columns: repeat(2, 1fr); }
+    }
+  </style>
+</head>
+<body>
+  <div class="boards">
+    <div class="clock" id="clock-left" aria-label="Left clock">
+      <div class="time" id="time-left">0:45.0</div>
+    </div>
+    <div class="clock" id="clock-right" aria-label="Right clock">
+      <div class="time" id="time-right">0:45.0</div>
+    </div>
+  </div>
+
+  <!-- minimal overlay controls (transparent) -->
+  <div class="overlay">
+    <button class="btn" id="time-btn">Time</button>
+    <button class="btn" id="reset-btn">Reset</button>
+    <button class="btn" id="fs-btn">Full</button>
+  </div>
+
+  <div class="menu" id="time-menu" aria-label="Time presets">
+    <div class="grid">
+      <button class="preset" data-seconds="10">0:10</button>
+      <button class="preset" data-seconds="30">0:30</button>
+      <button class="preset" data-seconds="45">0:45</button>
+      <button class="preset" data-seconds="60">1:00</button>
+      <button class="preset" data-seconds="180">3:00</button>
+      <button class="preset" data-seconds="300">5:00</button>
+    </div>
+  </div>
+
+  <div class="hint">
+    Space = switch<br>
+    R = reset<br>
+    F / Full = fullscreen
+  </div>
+
+  <script>
+    let START_TIME = 45.0;
+
+    let times = [START_TIME, START_TIME];
+    let active = null;      // 0 left, 1 right
+    let running = false;
+    let last = null;
+    let finished = null;
+
+    const tl = document.getElementById("time-left");
+    const tr = document.getElementById("time-right");
+    const cl = document.getElementById("clock-left");
+    const cr = document.getElementById("clock-right");
+
+    const timeBtn = document.getElementById("time-btn");
+    const resetBtn = document.getElementById("reset-btn");
+    const fsBtn = document.getElementById("fs-btn");
+    const menu = document.getElementById("time-menu");
+
+    function format(t) {
+      t = Math.max(0, t);
+      const m = Math.floor(t / 60);
+      const s = Math.floor(t % 60);
+      const d = Math.floor((t % 1) * 10);
+      return `${m}:${String(s).padStart(2, "0")}.${d}`;
+    }
+
+    function update() {
+      tl.textContent = format(times[0]);
+      tr.textContent = format(times[1]);
+      cl.classList.toggle("active", running && active === 0);
+      cr.classList.toggle("active", running && active === 1);
+      cl.classList.toggle("finished", finished === 0);
+      cr.classList.toggle("finished", finished === 1);
+    }
+
+    function reset() {
+      times = [START_TIME, START_TIME];
+      active = null;
+      running = false;
+      finished = null;
+      last = null;
+      update();
+    }
+
+    function switchSide(forceIndex = null) {
+      if (finished !== null) return;
+
+      if (!running) {
+        active = (forceIndex !== null) ? forceIndex : 0;
+        running = true;
+        last = performance.now();
+        return;
+      }
+
+      if (forceIndex !== null) {
+        if (active !== forceIndex) {
+          active = forceIndex;
+          last = performance.now();
+        }
+        return;
+      }
+
+      active = 1 - active;
+      last = performance.now();
+    }
+
+    function tick(t) {
+      if (running && active !== null) {
+        const dt = (t - last) / 1000;
+        times[active] -= dt;
+
+        if (times[active] <= 0) {
+          times[active] = 0;
+          finished = active;
+          running = false;
+          active = null;
+        }
+
+        last = t;
+        update();
+      }
+      requestAnimationFrame(tick);
+    }
+
+    function toggleFullscreen() {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      } else {
+        document.exitFullscreen().catch(() => {});
+      }
+    }
+
+    // Controls
+    window.addEventListener("keydown", (e) => {
+      if (e.code === "Space") { e.preventDefault(); switchSide(); }
+      if (e.key === "r" || e.key === "R") reset();
+      if (e.key === "f" || e.key === "F") toggleFullscreen();
+      if (e.key === "Escape") menu.classList.remove("open");
+    });
+
+    cl.addEventListener("click", () => switchSide(0));
+    cr.addEventListener("click", () => switchSide(1));
+
+    document.addEventListener("dblclick", toggleFullscreen);
+
+    // Menu / presets
+    timeBtn.addEventListener("click", () => menu.classList.toggle("open"));
+    resetBtn.addEventListener("click", reset);
+    fsBtn.addEventListener("click", toggleFullscreen);
+
+    document.querySelectorAll(".preset").forEach((b) => {
+      b.addEventListener("click", () => {
+        START_TIME = Number(b.dataset.seconds);
+        reset();
+        menu.classList.remove("open");
+      });
+    });
+
+    // Close menu if you click outside it
+    window.addEventListener("mousedown", (e) => {
+      if (!menu.classList.contains("open")) return;
+      const inside = menu.contains(e.target) || timeBtn.contains(e.target);
+      if (!inside) menu.classList.remove("open");
+    });
+
+    update();
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>
